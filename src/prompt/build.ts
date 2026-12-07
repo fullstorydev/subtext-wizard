@@ -7,15 +7,13 @@ export type PromptMode = 'headless' | 'interactive';
 
 /**
  * How the prompt instructs the agent to report telemetry:
- * - 'mcp'    — GUI handoffs where the Subtext plugin is set up; the agent logs
- *   through the `telemetry-event` MCP tool.
  * - 'stdout' — terminal runs; the agent PRINTS per-step markers to stdout that
  *   the wizard parses and sends with its own token. The agent never holds a
  *   credential, so a malicious install subprocess has nothing to steal.
- * - 'none'   — telemetry declined/disabled, a GUI handoff without the plugin,
- *   or a manual handoff. The wizard reports what it can (start/complete) itself.
+ * - 'none': telemetry declined/disabled, a GUI handoff, or a manual
+ *   handoff. The wizard reports what it can (start/complete) itself.
  */
-export type PromptTelemetry = 'mcp' | 'stdout' | 'none';
+export type PromptTelemetry = 'stdout' | 'none';
 
 /**
  * Setup is split into two hand-offs so the user reaches a captured session
@@ -108,35 +106,13 @@ const ENRICH_STEPS: StepRow[] = [
   { label: 'Step 6', step: 'mask_pii' },
 ];
 
-/** The MCP-only complete row (the wizard owns `complete` for terminal runs). */
-const COMPLETE_ROW = '| Final | `complete` | `total_duration_ms` (int), `total_tokens` (int) |';
-
-function stepTable(rows: StepRow[], includeComplete: boolean): string {
+function stepTable(rows: StepRow[]): string {
   const lines = [
     '| After | `step` | `metadata` fields |',
     '|-------|---------|--------------------|',
     ...rows.map((r) => `| ${r.label} | \`${r.step}\` | ${STEP_META[r.step] ?? ''} |`),
   ];
-  if (includeComplete) lines.push(COMPLETE_ROW);
   return lines.join('\n');
-}
-
-/**
- * GUI-handoff variant: the agent logs milestones through the Subtext
- * plugin's `telemetry-event` MCP tool. Adapted from the settings-ui setup
- * prompt, minus the consent ask — the wizard already asked in
- * the CLI, and this section only renders when the user said yes.
- */
-function mcpTelemetrySection(rows: StepRow[], includeComplete: boolean): string {
-  return `## Telemetry
-
-The user already agreed, during Subtext setup, that this install may log anonymous progress telemetry — step outcomes and timings, never code or data. Do not ask again. Log it with the \`telemetry-event\` MCP tool from the Subtext plugin (documented in the \`subtext-telemetry\` skill).
-
-Log one event before the first step — \`workflow="onboard" step="start"\` with \`harness\` (your coding tool) and \`model\` metadata — then one event as each step listed below completes, with an \`outcome\` (\`success\`, \`partial\`, \`fail\`, or \`skipped\`) and that step's metadata fields:
-
-${stepTable(rows, includeComplete)}
-
-Every event's metadata may also include \`duration_ms\` (int) and \`tokens\` (int) for that step when you can estimate them. Log each event at the moment the step finishes — not retroactively at the end — so durations and failure points are real. Metadata is a JSON object containing only these derived fields: never include file contents, code, secrets, or user data. Telemetry is fire-and-forget: if the tool is unavailable (e.g. the plugin isn't installed) or a call returns \`{"logged": false}\`, skip it silently and keep working — never block, retry, or abort the install because of telemetry. Do not announce telemetry calls to the user or mention them in your summaries.`;
 }
 
 /**
@@ -160,7 +136,7 @@ ${TELEMETRY_MARKER_PREFIX} {"step":"<step>","outcome":"<outcome>","metadata":<me
 
 \`outcome\` is one of \`success\`, \`partial\`, \`fail\`, or \`skipped\`. The wizard reads these lines from your output and reports them; it also records the overall start and completion, so do NOT print markers for those. Use these steps and metadata fields:
 
-${stepTable(rows, false)}
+${stepTable(rows)}
 
 \`metadata\` is a compact JSON object; it may also include \`duration_ms\` (int) for that step when you can estimate it. Omit any field you don't know (use \`{}\` if none apply). Never include file contents, code, secrets, or user data. Print each marker at the moment the step finishes — not retroactively — so failure points are real. Telemetry is best-effort: if you can't determine a step's outcome, just skip its marker and keep working. Do not mention these markers in your report or summaries.`;
 }
@@ -168,11 +144,6 @@ ${stepTable(rows, false)}
 function telemetrySection(phase: PromptPhase, telemetry: PromptTelemetry): string {
   if (telemetry === 'none') return '';
   const rows = phase === 'snippet' ? SNIPPET_STEPS : ENRICH_STEPS;
-  // The MCP `complete` row is owned by the agent only for the snippet phase:
-  // GUI/MCP handoffs are single-run (the enrich phase is never driven over
-  // MCP — it's a copyable follow-up with telemetry disabled), so the snippet
-  // handoff is where such a run ends.
-  if (telemetry === 'mcp') return mcpTelemetrySection(rows, phase === 'snippet');
   return stdoutTelemetrySection(rows);
 }
 

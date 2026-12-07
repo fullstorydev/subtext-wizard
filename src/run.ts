@@ -119,12 +119,10 @@ export async function runWizard(options: WizardOptions): Promise<number> {
     const isAppRun = chosen !== MANUAL_CHOICE && chosen.definition.kind === 'app';
     selectedHarness = chosen === MANUAL_CHOICE ? 'manual' : chosen.definition.id;
 
-    // 4. GUI apps: set up the Subtext plugin before building the prompt. Whether
-    //    the plugin is actually present decides who owns telemetry, so it must be
-    //    known before the prompt's telemetry section is chosen.
-    let pluginReady = false;
+    // 4. GUI apps: set up the Fullstory plugin before the handoff, so the agent
+    //    can review sessions once capture works.
     if (isAppRun) {
-      pluginReady = await guidePluginSetup(chosen, auth.region);
+      const pluginReady = await guidePluginSetup(chosen, auth.region);
       telemetry.note('plugin_setup', { agent: chosen.definition.id, ready: pluginReady });
     }
 
@@ -143,19 +141,15 @@ export async function runWizard(options: WizardOptions): Promise<number> {
     //    (npm postinstall etc.):
     //    - terminal runs ('stdout') have the agent PRINT per-step markers the
     //      wizard parses out of the output and sends with its own token;
-    //    - GUI handoffs ('mcp') log through the Subtext plugin's MCP tool, but
-    //      only when that plugin is set up — otherwise the wizard owns the
-    //      `start` (below) and the prompt must not tell the agent to log one
-    //      too, or a still-present plugin would double-count.
+    //    - GUI and manual handoffs ('none') get no telemetry instructions; the
+    //      wizard reports what it can itself.
     //    Either way the wizard owns the terminal `start`/`complete` bookends.
     const promptTelemetry: PromptTelemetry =
       !telemetryEnabled || options.mock
         ? 'none'
         : isTerminalRun
           ? 'stdout'
-          : isAppRun && pluginReady
-            ? 'mcp'
-            : 'none';
+          : 'none';
     const promptMode: PromptMode = isTerminalRun ? 'headless' : 'interactive';
 
     const snippetPrompt = buildSnippetPrompt({ snippet, mode: promptMode, telemetry: promptTelemetry });
@@ -195,7 +189,7 @@ export async function runWizard(options: WizardOptions): Promise<number> {
       if (reviewed) telemetry.note('prompt_reviewed');
     }
 
-    // Session-review tools (the Subtext plugin / MCP server) let the agent
+    // Session-review tools (the Fullstory plugin / MCP server) let the agent
     // replay captured sessions. For terminal runs the setup happens after the
     // install (so it's wired into the harness that just ran) — but we ask for
     // consent HERE, bundled with the pre-handoff step, so the post-install
@@ -205,7 +199,7 @@ export async function runWizard(options: WizardOptions): Promise<number> {
     let reviewToolsConsent: boolean | undefined;
     if (isTerminalRun && !options.yes) {
       const answer = await p.confirm({
-        message: `After the install, add Subtext review tools to ${chosen.definition.name} so it can replay your captured sessions?`,
+        message: `After the install, add Fullstory review tools to ${chosen.definition.name} so it can replay your captured sessions?`,
       });
       // Ctrl+C aborts the whole run: nothing has been installed yet, so cancel
       // must mean "stop" — consistent with every other pre-handoff prompt.
@@ -315,11 +309,8 @@ export async function runWizard(options: WizardOptions): Promise<number> {
     }
 
     // ----- GUI app handoff: open the app once, then offer phase 2 as a copyable
-    // follow-up. GUI without the plugin: the prompt carries no telemetry
-    // section, so the agent won't log anything — the wizard records the start
-    // itself, otherwise a consented GUI handoff would produce no funnel events
-    // at all. With the plugin the agent logs its own richer start (harness +
-    // model) via MCP, so the wizard stays quiet to avoid double-counting. ------
+    // follow-up. The prompt carries no telemetry section, so the wizard
+    // records the start itself. ------
     if (isAppRun) {
       const openTarget: OpenAgentTarget = {
         kind: 'app',
@@ -329,7 +320,7 @@ export async function runWizard(options: WizardOptions): Promise<number> {
         opensFolder: chosen.opensFolder,
         dir: options.dir,
       };
-      if (!pluginReady) sendStart(chosen.definition.id);
+      sendStart(chosen.definition.id);
       // --print-prompt is a dry run: the prompt was already printed above, so
       // don't open the app / hand off — synthesize a clean handoff result.
       const result: LaunchResult = options.printPrompt
